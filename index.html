@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <!-- 针对旧版iOS的桌面图标设置 -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>Tech-Noir Clock iPad2 Edition</title>
+    <style>
+        /* iOS 9 不支持 CSS 变量，全部使用硬编码 */
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            background-color: #050505;
+            color: #e0e0e0;
+            overflow: hidden;
+            font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+            width: 100%;
+            height: 100%;
+            position: fixed; /* 防止iOS橡皮筋回弹 */
+        }
+
+        #bg-canvas {
+            position: absolute;
+            top: 0; left: 0; z-index: -1;
+        }
+
+        /* 兼容旧版 Flexbox */
+        .container {
+            display: -webkit-box;
+            display: -webkit-flex;
+            display: flex;
+            -webkit-box-pack: center;
+            -webkit-justify-content: center;
+            justify-content: center;
+            -webkit-box-align: center;
+            -webkit-align-items: center;
+            align-items: center;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        .clock-container {
+            display: -webkit-box;
+            display: -webkit-flex;
+            display: flex;
+            background: rgba(20, 20, 20, 0.8); /* 替代毛玻璃 */
+            padding: 30px;
+            border-radius: 15px;
+            border: 1px solid rgba(0, 242, 255, 0.3);
+            -webkit-transform: scale(0.9); /* iPad2 屏幕较小，预设缩小 */
+        }
+
+        .flip-unit {
+            position: relative;
+            width: 140px;
+            height: 200px;
+            background: #1a1a1a;
+            margin: 0 10px;
+            border-radius: 10px;
+            font-size: 100px;
+            font-weight: bold;
+            line-height: 200px;
+            text-align: center;
+            color: #00f2ff;
+            text-shadow: 0 0 15px #00f2ff;
+            border: 1px solid rgba(0, 242, 255, 0.2);
+            -webkit-perspective: 500px;
+        }
+
+        /* 装饰线 */
+        .flip-unit:after {
+            content: '';
+            position: absolute;
+            top: 50%; left: 0; width: 100%; height: 2px;
+            background: rgba(0,0,0,0.6);
+            z-index: 5;
+        }
+
+        /* 兼容 iOS 9 的动画 */
+        .flip-animate {
+            -webkit-animation: flipDown 0.6s ease-in-out;
+        }
+
+        @-webkit-keyframes flipDown {
+            0% { -webkit-transform: rotateX(0); }
+            50% { -webkit-transform: rotateX(-90deg); opacity: 0.5; }
+            100% { -webkit-transform: rotateX(0); }
+        }
+
+        /* 小部件 */
+        .widgets {
+            position: absolute;
+            bottom: 20px; left: 20px;
+            font-size: 12px;
+            color: #00f2ff;
+            opacity: 0.6;
+        }
+
+        /* 壁纸选择器 */
+        #wp-panel {
+            position: absolute;
+            right: -250px; top: 0;
+            width: 240px; height: 100%;
+            background: rgba(10, 10, 10, 0.95);
+            border-left: 2px solid #00f2ff;
+            padding: 20px;
+            -webkit-transition: right 0.4s ease;
+            z-index: 100;
+            overflow-y: auto;
+        }
+        #wp-panel.active { right: 0; }
+
+        .wp-item {
+            padding: 15px;
+            background: #222;
+            margin-bottom: 10px;
+            border-radius: 5px;
+            font-size: 14px;
+            color: #fff;
+            border: 1px solid transparent;
+        }
+        .wp-item.active { border-color: #00f2ff; background: rgba(0, 242, 255, 0.1); }
+
+        .btn-toggle {
+            position: absolute;
+            bottom: 20px; right: 20px;
+            padding: 10px;
+            background: transparent;
+            border: 1px solid #00f2ff;
+            color: #00f2ff;
+            border-radius: 5px;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="bg-canvas"></canvas>
+
+    <div class="container">
+        <div class="clock-container" id="clock-trigger">
+            <div class="flip-unit" id="h-unit">00</div>
+            <div class="flip-unit" id="m-unit">00</div>
+            <div class="flip-unit" id="s-unit">00</div>
+        </div>
+    </div>
+
+    <div class="widgets">
+        <div id="stat-net">SYSTEM: ONLINE</div>
+        <div id="stat-batt">POWER: EXTERNAL</div>
+    </div>
+
+    <button class="btn-toggle" onclick="togglePanel()">THEME</button>
+
+    <div id="wp-panel">
+        <h3 style="margin-bottom:15px; color:#00f2ff">WALLPAPER</h3>
+        <div id="wp-list">
+            <!-- 动态生成 -->
+        </div>
+        <p style="font-size:10px; margin-top:20px; opacity:0.5">iOS 9.3.5 Optimized</p>
+    </div>
+
+<script>
+    // ES5 标准写法，不使用 let, const, =>
+    var config = {
+        currentWp: 0,
+        wallpapers: [
+            { name: 'Matrix Rain', type: 'dynamic', id: 'matrix' },
+            { name: 'Star Field', type: 'dynamic', id: 'stars' },
+            { name: 'Data Grid', type: 'dynamic', id: 'grid' },
+            { name: 'Obsidian', type: 'static', color: '#050505' },
+            { name: 'Deep Sea', type: 'static', color: '#000b1a' }
+        ]
+    };
+
+    var lastTime = { h: '', m: '', s: '' };
+    var canvas = document.getElementById('bg-canvas');
+    var ctx = canvas.getContext('2d');
+    var w, h;
+
+    function init() {
+        window.addEventListener('resize', resize);
+        resize();
+        
+        setupWallpaperList();
+        setInterval(updateClock, 1000);
+        render();
+        
+        // 自动隐藏iOS工具栏提醒
+        window.scrollTo(0, 1);
+    }
+
+    function resize() {
+        w = canvas.width = window.innerWidth;
+        h = canvas.height = window.innerHeight;
+    }
+
+    function updateClock() {
+        var now = new Date();
+        var timeStr = {
+            h: pad(now.getHours()),
+            m: pad(now.getMinutes()),
+            s: pad(now.getSeconds())
+        };
+
+        // 错时更新逻辑 (iPad2 性能有限，增加保护判断)
+        if (timeStr.h !== lastTime.h) { 
+            doFlip('h-unit', timeStr.h); lastTime.h = timeStr.h; 
+        }
+        setTimeout(function() {
+            if (timeStr.m !== lastTime.m) { 
+                doFlip('m-unit', timeStr.m); lastTime.m = timeStr.m; 
+            }
+        }, 100);
+        setTimeout(function() {
+            if (timeStr.s !== lastTime.s) { 
+                doFlip('s-unit', timeStr.s); lastTime.s = timeStr.s; 
+            }
+        }, 200);
+    }
+
+    function doFlip(id, val) {
+        var el = document.getElementById(id);
+        el.className = 'flip-unit'; // 重置动画
+        void el.offsetWidth; // 触发回流
+        el.className = 'flip-unit flip-animate';
+        setTimeout(function() {
+            el.innerText = val;
+        }, 300);
+    }
+
+    function pad(n) { return n < 10 ? '0' + n : n; }
+
+    // 绘制引擎 (ES5)
+    function render() {
+        var wp = config.wallpapers[config.currentWp];
+        if (wp.type === 'dynamic') {
+            if (wp.id === 'matrix') drawMatrix();
+            if (wp.id === 'stars') drawStars();
+            if (wp.id === 'grid') drawGrid();
+        } else {
+            ctx.fillStyle = wp.color;
+            ctx.fillRect(0, 0, w, h);
+        }
+        // 使用兼容性请求动画帧
+        var requestAnimationFrame = window.requestAnimationFrame || 
+                                    window.webkitRequestAnimationFrame || 
+                                    function(c){ setTimeout(c, 16); };
+        requestAnimationFrame(render);
+    }
+
+    // 动态背景1: 矩阵
+    function drawMatrix() {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#00f2ff';
+        ctx.font = '10px monospace';
+        for(var i=0; i<20; i++) {
+            ctx.fillText(Math.random() > 0.5 ? '1' : '0', Math.random()*w, Math.random()*h);
+        }
+    }
+
+    // 动态背景2: 星空
+    function drawStars() {
+        ctx.fillStyle = '#050505';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#fff';
+        for(var i=0; i<50; i++) {
+            ctx.beginPath();
+            ctx.arc(Math.random()*w, Math.random()*h, 1, 0, Math.PI*2);
+            ctx.fill();
+        }
+    }
+
+    // 动态背景3: 网格
+    function drawGrid() {
+        ctx.fillStyle = '#050505';
+        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = 'rgba(0, 242, 255, 0.1)';
+        ctx.beginPath();
+        for(var x=0; x<w; x+=30) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
+        for(var y=0; y<h; y+=30) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
+        ctx.stroke();
+    }
+
+    // 面板交互
+    function togglePanel() {
+        var p = document.getElementById('wp-panel');
+        p.className = (p.className === 'active') ? '' : 'active';
+    }
+
+    function setupWallpaperList() {
+        var list = document.getElementById('wp-list');
+        for(var i=0; i<config.wallpapers.length; i++) {
+            (function(index) {
+                var item = document.createElement('div');
+                item.className = 'wp-item';
+                item.innerText = config.wallpapers[index].name;
+                item.onclick = function() {
+                    config.currentWp = index;
+                    var items = document.getElementsByClassName('wp-item');
+                    for(var j=0; j<items.length; j++) items[j].className = 'wp-item';
+                    item.className = 'wp-item active';
+                };
+                list.appendChild(item);
+            })(i);
+        }
+    }
+
+    window.onload = init;
+</script>
+</body>
+</html>
